@@ -1,9 +1,15 @@
 // Low-level fetch helpers for the Azure DevOps REST API.
 //
-// All requests use the browser's existing ADO session cookies
-// (`credentials: 'include'`) and send `X-TFS-FedAuthRedirect: Suppress` so an
-// unauthenticated request returns a JSON/empty 401 instead of an auth-redirect
+// Requests authenticate the way ADO's own web app does: when the MAIN-world hook
+// has captured the SPA's bearer token (see token.ts / token-capture.ts) we send it
+// as `Authorization` and omit cookies — this pins the correct identity/tenant, so
+// Entra-token orgs and multi-account browsers don't 401 (TF400813). When no token
+// has been captured we fall back to the browser's ADO session cookies
+// (`credentials: 'include'`). Either way we send `X-TFS-FedAuthRedirect: Suppress`
+// so an unauthenticated request returns a JSON/empty 401 instead of an auth-redirect
 // HTML page (which would otherwise fail JSON parsing in confusing ways).
+
+import { getAdoToken } from './token';
 
 export class AdoApiError extends Error {
     readonly status: number;
@@ -27,7 +33,18 @@ interface RequestOptions {
 
 function buildInit(method: HttpMethod, options: RequestOptions): RequestInit {
     const headers = new Headers({ 'X-TFS-FedAuthRedirect': 'Suppress' });
-    const init: RequestInit = { method, credentials: 'include', headers };
+    const token = getAdoToken();
+    // Prefer the captured bearer token (omitting cookies, like the SPA) so the
+    // request resolves to the right identity; otherwise fall back to cookie auth.
+    const init: RequestInit = {
+        method,
+        credentials: token ? 'omit' : 'include',
+        headers,
+    };
+
+    if (token) {
+        headers.set('Authorization', token);
+    }
 
     if (options.json !== undefined) {
         headers.set('Content-Type', 'application/json');
@@ -68,6 +85,11 @@ export async function adoGetJson<T>(url: string): Promise<T> {
 export async function adoGetText(url: string): Promise<string> {
     const response = await request('GET', url);
     return response.text();
+}
+
+export async function adoGetBlob(url: string): Promise<Blob> {
+    const response = await request('GET', url);
+    return response.blob();
 }
 
 export async function adoSendJson<T>(

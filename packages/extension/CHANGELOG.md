@@ -1,5 +1,13 @@
 # ado-companion-extension
 
+## 0.7.1
+
+### Patch Changes
+
+- Fix Review (and other features) failing with `401 … is not authorized to access this resource` on some Azure DevOps organizations.
+
+  The extension previously authenticated its REST calls with the browser's ambient Azure DevOps session cookie. On organizations that use Entra token authentication — and in browsers signed into multiple accounts — that cookie can resolve to the wrong identity, so ADO returned `401 TF400813`, even though the page itself loaded fine. The extension now reuses the same bearer token the Azure DevOps web app uses for its own API calls (captured by a small main-world hook and sent as `Authorization`, with cookies omitted), so requests resolve to the correct identity and tenant. Rendered-document images are fetched the same way (with an object URL). When no token is available it falls back to the previous cookie-based behavior, so organizations still on cookie auth are unaffected.
+
 ## 0.7.0
 
 ### Minor Changes

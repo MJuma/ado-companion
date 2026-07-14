@@ -4,6 +4,7 @@ import { createReviewEnhancer } from '../app/review/review-enhancer';
 import { createPipelinesEnhancer } from '../app/pipelines/pipelines-enhancer';
 import { createPrTabFilterEnhancer } from '../app/pipelines/pr-tab-filter-enhancer';
 import { createTimelineEnhancer } from '../app/timeline/timeline-enhancer';
+import { startAdoTokenListener } from '../lib/ado/token';
 import { findStale, planReconcile } from '../lib/enhancers/reconcile';
 import type { SurfaceEnhancer } from '../lib/enhancers/types';
 import { isUrlAllowed } from '../lib/settings/allowlist';
@@ -19,6 +20,11 @@ interface ActiveMount {
 export default defineContentScript({
     matches: ['https://dev.azure.com/*', 'https://*.visualstudio.com/*'],
     main() {
+        // Capture the ADO SPA's bearer token (relayed from the MAIN-world hook) so
+        // the extension's REST calls authenticate as the same identity/tenant the
+        // page does — avoiding 401s on Entra-token/multi-account orgs.
+        startAdoTokenListener();
+
         const enhancers: SurfaceEnhancer[] = [
             createReviewEnhancer(),
             createTimelineEnhancer(),

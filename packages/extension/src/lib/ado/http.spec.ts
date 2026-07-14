@@ -2,27 +2,37 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
     AdoApiError,
+    adoGetBlob,
     adoGetJson,
     adoGetText,
     adoPostBinary,
     adoSendJson,
     adoSendVoid,
 } from './http';
+import { setAdoToken } from './token';
 
 interface FakeResponseInit {
     ok?: boolean;
     status?: number;
     jsonValue?: unknown;
     textValue?: string;
+    blobValue?: Blob;
 }
 
 function fakeResponse(init: FakeResponseInit = {}): Response {
-    const { ok = true, status = 200, jsonValue = {}, textValue = '' } = init;
+    const {
+        ok = true,
+        status = 200,
+        jsonValue = {},
+        textValue = '',
+        blobValue = new Blob(),
+    } = init;
     return {
         ok,
         status,
         json: () => Promise.resolve(jsonValue),
         text: () => Promise.resolve(textValue),
+        blob: () => Promise.resolve(blobValue),
     } as unknown as Response;
 }
 
@@ -31,10 +41,12 @@ const fetchMock = vi.fn();
 beforeEach(() => {
     vi.stubGlobal('fetch', fetchMock);
     fetchMock.mockReset();
+    setAdoToken(null);
 });
 
 afterEach(() => {
     vi.unstubAllGlobals();
+    setAdoToken(null);
 });
 
 function lastInit(): RequestInit {
@@ -64,6 +76,14 @@ describe('adoGetText', () => {
     it('returns the response text', async () => {
         fetchMock.mockResolvedValue(fakeResponse({ textValue: '# Title' }));
         await expect(adoGetText('https://dev.azure.com/file')).resolves.toBe('# Title');
+    });
+});
+
+describe('adoGetBlob', () => {
+    it('returns the response blob', async () => {
+        const blob = new Blob(['bytes']);
+        fetchMock.mockResolvedValue(fakeResponse({ blobValue: blob }));
+        await expect(adoGetBlob('https://dev.azure.com/image')).resolves.toBe(blob);
     });
 });
 
@@ -112,6 +132,30 @@ describe('adoPostBinary', () => {
         expect(init.method).toBe('POST');
         expect(headerOf(init, 'Content-Type')).toBe('application/octet-stream');
         expect(init.body).toBe(data);
+    });
+});
+
+describe('bearer-token auth', () => {
+    it('sends the captured token and omits cookies when a token is present', async () => {
+        setAdoToken('Bearer captured');
+        fetchMock.mockResolvedValue(fakeResponse({ jsonValue: {} }));
+
+        await adoGetJson('https://dev.azure.com/o/_apis/x');
+
+        const init = lastInit();
+        expect(init.credentials).toBe('omit');
+        expect(headerOf(init, 'Authorization')).toBe('Bearer captured');
+        expect(headerOf(init, 'X-TFS-FedAuthRedirect')).toBe('Suppress');
+    });
+
+    it('falls back to cookie auth with no Authorization header when no token is captured', async () => {
+        fetchMock.mockResolvedValue(fakeResponse({ jsonValue: {} }));
+
+        await adoGetJson('https://dev.azure.com/o/_apis/x');
+
+        const init = lastInit();
+        expect(init.credentials).toBe('include');
+        expect(headerOf(init, 'Authorization')).toBeNull();
     });
 });
 

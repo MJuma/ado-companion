@@ -10,6 +10,7 @@ import {
 import { createStore, reconcile } from 'solid-js/store';
 
 import { fetchCurrentUser } from '../../lib/ado/identities';
+import { loadAdoImage } from '../../lib/ado/image';
 import { getFileContent, getPrSourceCommit } from '../../lib/ado/items';
 import { getPrApiBaseUrl, getRepoApiBaseUrl } from '../../lib/ado/pr';
 import type { PrContext } from '../../lib/ado/pr';
@@ -195,6 +196,17 @@ export function ReviewView(props: ReviewViewProps) {
     });
 
     // Rewrite relative/LFS doc images to ADO items URLs once content + commit load.
+    // When a bearer token is active, `<img src>` (cookie auth) would resolve to the
+    // wrong identity, so fetch the bytes with the token and swap in an object URL;
+    // otherwise the resolved URL loads directly via cookies. Object URLs are
+    // revoked on teardown.
+    const imageRevokers: Array<() => void> = [];
+    onCleanup(() => {
+        for (const revoke of imageRevokers) {
+            revoke();
+        }
+        imageRevokers.length = 0;
+    });
     createEffect(() => {
         const rendered = !html.loading && html();
         const commit = commitId();
@@ -207,15 +219,28 @@ export function ReviewView(props: ReviewViewProps) {
                 return;
             }
             for (const img of root.querySelectorAll<HTMLImageElement>('img[src]')) {
+                if (img.dataset['acrImage']) {
+                    continue;
+                }
                 const original = img.getAttribute('src') ?? '';
                 const resolved = resolveImageSrc(original, {
                     repoBaseUrl: getRepoApiBaseUrl(props.context),
                     filePath: props.context.filePath,
                     commitId: commit,
                 });
-                if (resolved) {
-                    img.setAttribute('src', resolved);
+                if (!resolved) {
+                    continue;
                 }
+                img.dataset['acrImage'] = '1';
+                void loadAdoImage(resolved)
+                    .then(({ src, revoke }) => {
+                        imageRevokers.push(revoke);
+                        img.setAttribute('src', src);
+                    })
+                    .catch(() => {
+                        // Fall back to direct (cookie) loading if the fetch fails.
+                        img.setAttribute('src', resolved);
+                    });
             }
         });
     });
